@@ -16,7 +16,7 @@ Add the sensors on the reducer or directly on the entrance of the beehive in a n
 
 
 
-The python program should automatically save a CSV file named "bee_log.csv" containing all of the data logged by the system.
+The python program should automatically save one CSV file per day named "bee_log_YYYYMMDD.csv" containing all of the data logged by the system that day (time, bee type, in or out, sensor, date).
 
 
 

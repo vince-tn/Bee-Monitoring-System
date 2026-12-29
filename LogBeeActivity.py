@@ -2,62 +2,109 @@ import tkinter as tk
 from tkinter import scrolledtext
 import serial
 import csv
-from datetime import datetime
+import os
+import queue
 import threading
+from datetime import datetime
 
-ser = None
-stop_logging = False
+DEFAULT_PORT = 'COM5'
+BAUD_RATE = 9600
+LOG_PREFIX = 'bee_log'
+HEADER = ["time", "bee type", "in or out", "sensor", "date"]
+MAX_DISPLAY_LINES = 2000
 
-csv_file = 'bee_log.csv'
+stop_event = threading.Event()
+messages = queue.Queue()
+worker = None
 
-with open(csv_file, mode='a+', newline='') as file:
-    file.seek(0)
-    if not file.read(1):
+
+def log_path(now):
+    return f"{LOG_PREFIX}_{now.strftime('%Y%m%d')}.csv"
+
+
+def write_row(now, bee_type, direction, sensor):
+    path = log_path(now)
+    new_file = not os.path.exists(path) or os.path.getsize(path) == 0
+    with open(path, mode='a', newline='') as file:
         writer = csv.writer(file)
-        writer.writerow(["time", "bee type", "in or out"])
+        if new_file:
+            writer.writerow(HEADER)
+        writer.writerow([now.strftime('%H:%M:%S'), bee_type, direction, sensor, now.strftime('%Y-%m-%d')])
 
-def log_data(gui_output):
-    global stop_logging, ser
+
+def parse_line(line):
+    parts = [part.strip() for part in line.split(" - ")]
+    if len(parts) != 3 or not parts[0].startswith("Sensor") or not parts[1].startswith("Type"):
+        return None
+    if parts[2] not in ("In", "Out"):
+        return None
+    sensor = parts[0].replace("Sensor", "").strip()
+    bee_type = parts[1].replace("Type", "").strip()
+    return sensor, bee_type, parts[2]
+
+
+def log_data(port):
+    ser = None
     try:
-        ser = serial.Serial('COM5', 9600)
-        gui_output.insert(tk.END, "Logging bee activity...\n")
-        gui_output.see(tk.END)
+        ser = serial.Serial(port, BAUD_RATE, timeout=1)
+        messages.put(f"Logging bee activity on {port}...")
 
-        while not stop_logging:
-            if ser.in_waiting > 0:
-                line = ser.readline().decode('utf-8').strip()
-                gui_output.insert(tk.END, f"Received: {line}\n")
-                gui_output.see(tk.END)
+        while not stop_event.is_set():
+            raw = ser.readline()
+            if not raw:
+                continue
+            line = raw.decode('utf-8', errors='ignore').strip()
+            messages.put(f"Received: {line}")
 
-                if "Sensor" in line and "Type" in line:
-                    parts = line.split(" - ")
-                    if len(parts) == 3:
-                        sensor = parts[0].strip()
-                        bee_type = parts[1].replace("Type ", "").strip()
-                        direction = parts[2].strip()
-                        now = datetime.now().strftime('%H:%M:%S')
-
-                        with open(csv_file, mode='a', newline='') as file:
-                            writer = csv.writer(file)
-                            writer.writerow([now, bee_type, direction])
-                            gui_output.insert(tk.END, f"Logged: {now}, {bee_type}, {direction}\n")
-                            gui_output.see(tk.END)
+            parsed = parse_line(line)
+            if parsed:
+                sensor, bee_type, direction = parsed
+                now = datetime.now()
+                write_row(now, bee_type, direction, sensor)
+                messages.put(f"Logged: {now.strftime('%H:%M:%S')}, {bee_type}, {direction}")
     except Exception as e:
-        gui_output.insert(tk.END, f"Error: {str(e)}\n")
-        gui_output.see(tk.END)
+        messages.put(f"Error: {str(e)}")
+    finally:
+        if ser is not None and ser.is_open:
+            ser.close()
+        messages.put("Logging stopped.")
 
-def start_logging(gui_output):
-    global stop_logging
-    stop_logging = False
-    threading.Thread(target=log_data, args=(gui_output,), daemon=True).start()
 
-def stop_logging_func(gui_output):
-    global stop_logging, ser
-    stop_logging = True
-    if ser:
-        ser.close()
-    gui_output.insert(tk.END, "Logging stopped.\n")
-    gui_output.see(tk.END)
+def start_logging(port_entry):
+    global worker
+    if worker is not None and worker.is_alive():
+        messages.put("Already logging.")
+        return
+    stop_event.clear()
+    worker = threading.Thread(target=log_data, args=(port_entry.get().strip(),), daemon=True)
+    worker.start()
+
+
+def stop_logging_func():
+    if worker is None or not worker.is_alive():
+        messages.put("Not logging.")
+        return
+    stop_event.set()
+
+
+def show_messages(root, log_display):
+    received = False
+    while True:
+        try:
+            message = messages.get_nowait()
+        except queue.Empty:
+            break
+        log_display.insert(tk.END, message + "\n")
+        received = True
+
+    if received:
+        line_count = int(log_display.index('end-1c').split('.')[0])
+        if line_count > MAX_DISPLAY_LINES:
+            log_display.delete('1.0', f'{line_count - MAX_DISPLAY_LINES}.0')
+        log_display.see(tk.END)
+
+    root.after(100, show_messages, root, log_display)
+
 
 def gui():
     root = tk.Tk()
@@ -67,15 +114,26 @@ def gui():
     root.rowconfigure(0, weight=1)
     root.rowconfigure(1, weight=0)
     root.rowconfigure(2, weight=0)
+    root.rowconfigure(3, weight=0)
 
     log_display = scrolledtext.ScrolledText(root, wrap=tk.WORD, font=("Courier", 10))
     log_display.grid(row=0, column=0, padx=10, pady=10, sticky="nsew")
 
-    start_button = tk.Button(root, text="Gather Bee Data", command=lambda: start_logging(log_display))
-    stop_button = tk.Button(root, text="Stop", command=lambda: stop_logging_func(log_display))
-    start_button.grid(row=1, column=0, pady=5, sticky="ew")
-    stop_button.grid(row=2, column=0, pady=5, sticky="ew")
+    port_frame = tk.Frame(root)
+    port_frame.grid(row=1, column=0, padx=10, pady=5, sticky="ew")
+    tk.Label(port_frame, text="Port:").pack(side="left")
+    port_entry = tk.Entry(port_frame)
+    port_entry.insert(0, DEFAULT_PORT)
+    port_entry.pack(side="left", fill="x", expand=True)
 
+    start_button = tk.Button(root, text="Gather Bee Data", command=lambda: start_logging(port_entry))
+    stop_button = tk.Button(root, text="Stop", command=stop_logging_func)
+    start_button.grid(row=2, column=0, pady=5, sticky="ew")
+    stop_button.grid(row=3, column=0, pady=5, sticky="ew")
+
+    root.after(100, show_messages, root, log_display)
     root.mainloop()
 
-gui()
+
+if __name__ == "__main__":
+    gui()
