@@ -1,90 +1,90 @@
-int sensorPin1 = 34;  //In
-int sensorPin2 = 32;  //In
-int sensorPin3 = 30;  //Out
-int sensorPin4 = 36;  //Out
-int sensorPin5 = 24;  //In
-int sensorPin6 = 26;  //In
-int sensorPin7 = 28;  //Out
-int sensorPin8 = 22;  //Out
+const int LANE_COUNT = 4;
 
-int val1, val2, val3, val4, val5, val6, val7, val8;
+const int INNER_SENSOR[LANE_COUNT] = {1, 2, 5, 6};
+const int OUTER_SENSOR[LANE_COUNT] = {3, 4, 7, 8};
+const int INNER_PIN[LANE_COUNT] = {34, 32, 24, 26};
+const int OUTER_PIN[LANE_COUNT] = {30, 36, 28, 22};
+const int BEE_TYPE[LANE_COUNT] = {1, 1, 2, 2};
 
-int count1 = 0, count2 = 0, count3 = 0, count4 = 0;
-int count5 = 0, count6 = 0, count7 = 0, count8 = 0;
+const int SIDE_NONE = 0;
+const int SIDE_INNER = 1;
+const int SIDE_OUTER = 2;
 
-bool lastState1 = LOW, lastState2 = LOW, lastState3 = LOW, lastState4 = LOW;
-bool lastState5 = LOW, lastState6 = LOW, lastState7 = LOW, lastState8 = LOW;
+const unsigned long DEBOUNCE_MS = 30;
+const unsigned long TRANSIT_TIMEOUT_MS = 3000;
+const unsigned long LOOP_DELAY_MS = 2;
+
+int innerState[LANE_COUNT];
+int outerState[LANE_COUNT];
+unsigned long innerChangedAt[LANE_COUNT];
+unsigned long outerChangedAt[LANE_COUNT];
+int firstSide[LANE_COUNT];
+unsigned long firstTime[LANE_COUNT];
 
 void setup() {
-  pinMode(sensorPin1, INPUT);
-  pinMode(sensorPin2, INPUT);
-  pinMode(sensorPin3, INPUT);
-  pinMode(sensorPin4, INPUT);
-  pinMode(sensorPin5, INPUT);
-  pinMode(sensorPin6, INPUT);
-  pinMode(sensorPin7, INPUT);
-  pinMode(sensorPin8, INPUT);
+  for (int i = 0; i < LANE_COUNT; i++) {
+    pinMode(INNER_PIN[i], INPUT);
+    pinMode(OUTER_PIN[i], INPUT);
+    innerState[i] = digitalRead(INNER_PIN[i]);
+    outerState[i] = digitalRead(OUTER_PIN[i]);
+    innerChangedAt[i] = 0;
+    outerChangedAt[i] = 0;
+    firstSide[i] = SIDE_NONE;
+    firstTime[i] = 0;
+  }
 
   Serial.begin(9600);
 }
 
+bool detected(int pin, int &state, unsigned long &changedAt, unsigned long now) {
+  int val = digitalRead(pin);
+  if (val == state || now - changedAt < DEBOUNCE_MS) {
+    return false;
+  }
+  state = val;
+  changedAt = now;
+  return val == HIGH;
+}
+
+void report(int sensor, int beeType, const char *direction) {
+  Serial.print("Sensor ");
+  Serial.print(sensor);
+  Serial.print(" - Type ");
+  Serial.print(beeType);
+  Serial.print(" - ");
+  Serial.println(direction);
+}
+
+void registerDetection(int lane, int side, unsigned long now) {
+  if (firstSide[lane] != SIDE_NONE && now - firstTime[lane] > TRANSIT_TIMEOUT_MS) {
+    firstSide[lane] = SIDE_NONE;
+  }
+
+  if (firstSide[lane] == SIDE_NONE || firstSide[lane] == side) {
+    firstSide[lane] = side;
+    firstTime[lane] = now;
+    return;
+  }
+
+  if (firstSide[lane] == SIDE_INNER) {
+    report(INNER_SENSOR[lane], BEE_TYPE[lane], "Out");
+  } else {
+    report(OUTER_SENSOR[lane], BEE_TYPE[lane], "In");
+  }
+  firstSide[lane] = SIDE_NONE;
+}
+
 void loop() {
-  val1 = digitalRead(sensorPin1);
-  val2 = digitalRead(sensorPin2);
-  val3 = digitalRead(sensorPin3);
-  val4 = digitalRead(sensorPin4);
-  val5 = digitalRead(sensorPin5);
-  val6 = digitalRead(sensorPin6);
-  val7 = digitalRead(sensorPin7);
-  val8 = digitalRead(sensorPin8);
+  unsigned long now = millis();
 
-  if (val1 == HIGH && lastState1 == LOW) {
-    Serial.println("Sensor 1 - Type 1 - In");
-    count1++;
+  for (int i = 0; i < LANE_COUNT; i++) {
+    if (detected(INNER_PIN[i], innerState[i], innerChangedAt[i], now)) {
+      registerDetection(i, SIDE_INNER, now);
+    }
+    if (detected(OUTER_PIN[i], outerState[i], outerChangedAt[i], now)) {
+      registerDetection(i, SIDE_OUTER, now);
+    }
   }
-  lastState1 = val1;
 
-  if (val2 == HIGH && lastState2 == LOW) {
-    Serial.println("Sensor 2 - Type 1 - In");
-    count2++;
-  }
-  lastState2 = val2;
-
-  if (val3 == HIGH && lastState3 == LOW) {
-    Serial.println("Sensor 3 - Type 1 - Out");
-    count3++;
-  }
-  lastState3 = val3;
-
-  if (val4 == HIGH && lastState4 == LOW) {
-    Serial.println("Sensor 4 - Type 1 - Out");
-    count4++;
-  }
-  lastState4 = val4;
-
-  if (val5 == HIGH && lastState5 == LOW) {
-    Serial.println("Sensor 5 - Type 2 - In");
-    count5++;
-  }
-  lastState5 = val5;
-
-  if (val6 == HIGH && lastState6 == LOW) {
-    Serial.println("Sensor 6 - Type 2 - In");
-    count6++;
-  }
-  lastState6 = val6;
-
-  if (val7 == HIGH && lastState7 == LOW) {
-    Serial.println("Sensor 7 - Type 2 - Out");
-    count7++;
-  }
-  lastState7 = val7;
-
-  if (val8 == HIGH && lastState8 == LOW) {
-    Serial.println("Sensor 8 - Type 2 - Out");
-    count8++;
-  }
-  lastState8 = val8;
-
-  delay(50);
+  delay(LOOP_DELAY_MS);
 }
