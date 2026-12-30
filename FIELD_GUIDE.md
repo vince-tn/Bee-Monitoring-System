@@ -42,12 +42,14 @@ One unit needs 32 days. Two units need 16. When the sensors move, change the hiv
 ## 4. Check the sensors by hand
 Do this on the first day of every row in the schedule.
 
-1. Film each entrance for 10 minutes in the morning, at noon and in the afternoon.
+1. Film each entrance for 10 minutes in the morning, at noon and in the afternoon. Include the busiest time of the day.
 2. Count the bees going in and out from the video.
 3. Enter the counts in a copy of `manual_counts_template.csv`.
 4. Run `CheckSensorAccuracy.py`.
 
 Report the error for each hive. Compare the two species as well: if the sensors miss more bees of one species, fix that before continuing.
+
+Compare quiet and busy times too. Bees that pass a sensor together count as one, so a busy hive can lose more bees at its peak and its daily pattern will look flatter than it is. If the busy videos are much further off than the quiet ones, narrow each lane so bees pass one at a time.
 
 ## 5. Every day
 - [ ] Start logging before 6:00 and stop after 18:00. Days with less than 10 recorded hours are not used for training.

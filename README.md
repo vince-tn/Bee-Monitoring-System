@@ -23,6 +23,8 @@ python LogBeeActivity.py
 ## Sensors
 Each entrance has an inner and an outer sensor. Inner first is recorded as Out, and outer first is recorded as In. A bee that turns back is not counted.
 
+Bees that follow each other closely are matched in the order they arrived. Bees over the same sensor at the same moment count as one, so a crowded entrance is undercounted. At busy times the direction can be wrong for a minute or so. Use totals over an hour, not single minutes.
+
 | Set | Inner sensor (pin) | Outer sensor (pin) |
 | --- | --- | --- |
 | Sensors 1-4 | 1 (34) | 3 (30) |

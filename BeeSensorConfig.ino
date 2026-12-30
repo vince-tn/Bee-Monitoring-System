@@ -11,15 +11,19 @@ const int SIDE_INNER = 1;
 const int SIDE_OUTER = 2;
 
 const unsigned long DEBOUNCE_MS = 30;
+const unsigned long REPEAT_MS = 200;
 const unsigned long TRANSIT_TIMEOUT_MS = 3000;
 const unsigned long LOOP_DELAY_MS = 2;
+const int MAX_WAITING = 16;
 
 int innerState[LANE_COUNT];
 int outerState[LANE_COUNT];
 unsigned long innerChangedAt[LANE_COUNT];
 unsigned long outerChangedAt[LANE_COUNT];
-int firstSide[LANE_COUNT];
-unsigned long firstTime[LANE_COUNT];
+unsigned long detectedAt[LANE_COUNT];
+int waitingSide[LANE_COUNT];
+int waitingCount[LANE_COUNT];
+unsigned long waitingSince[LANE_COUNT][MAX_WAITING];
 
 void setup() {
   for (int i = 0; i < LANE_COUNT; i++) {
@@ -29,8 +33,9 @@ void setup() {
     outerState[i] = digitalRead(OUTER_PIN[i]);
     innerChangedAt[i] = 0;
     outerChangedAt[i] = 0;
-    firstSide[i] = SIDE_NONE;
-    firstTime[i] = 0;
+    detectedAt[i] = 0;
+    waitingSide[i] = SIDE_NONE;
+    waitingCount[i] = 0;
   }
 
   Serial.begin(9600);
@@ -55,23 +60,40 @@ void report(int sensor, int beeType, const char *direction) {
   Serial.println(direction);
 }
 
+void removeOldest(int lane) {
+  waitingCount[lane]--;
+  for (int i = 0; i < waitingCount[lane]; i++) {
+    waitingSince[lane][i] = waitingSince[lane][i + 1];
+  }
+}
+
 void registerDetection(int lane, int side, unsigned long now) {
-  if (firstSide[lane] != SIDE_NONE && now - firstTime[lane] > TRANSIT_TIMEOUT_MS) {
-    firstSide[lane] = SIDE_NONE;
+  while (waitingCount[lane] > 0 && now - waitingSince[lane][0] > TRANSIT_TIMEOUT_MS) {
+    removeOldest(lane);
   }
 
-  if (firstSide[lane] == SIDE_NONE || firstSide[lane] == side) {
-    firstSide[lane] = side;
-    firstTime[lane] = now;
+  if (waitingCount[lane] > 0 && waitingSide[lane] != side) {
+    removeOldest(lane);
+    if (side == SIDE_OUTER) {
+      report(INNER_SENSOR[lane], BEE_TYPE[lane], "Out");
+    } else {
+      report(OUTER_SENSOR[lane], BEE_TYPE[lane], "In");
+    }
     return;
   }
 
-  if (firstSide[lane] == SIDE_INNER) {
-    report(INNER_SENSOR[lane], BEE_TYPE[lane], "Out");
-  } else {
-    report(OUTER_SENSOR[lane], BEE_TYPE[lane], "In");
+  bool repeated = waitingCount[lane] > 0 && now - detectedAt[lane] < REPEAT_MS;
+  detectedAt[lane] = now;
+  if (repeated) {
+    return;
   }
-  firstSide[lane] = SIDE_NONE;
+
+  if (waitingCount[lane] == MAX_WAITING) {
+    removeOldest(lane);
+  }
+  waitingSide[lane] = side;
+  waitingSince[lane][waitingCount[lane]] = now;
+  waitingCount[lane]++;
 }
 
 void loop() {
